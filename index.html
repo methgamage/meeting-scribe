@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Meeting Scribe</title>
+  <link rel="stylesheet" href="./css/app.css">
+</head>
+<body>
+  <header class="top">
+    <div>
+      <p class="eyebrow">Meeting Scribe</p>
+      <input id="meeting-title" class="title-input" maxlength="120" aria-label="Meeting title">
+    </div>
+    <div class="top-meta">
+      <div id="status" class="status">Ready</div>
+      <div id="clock" class="clock">00:00</div>
+      <button id="btn-settings" type="button">Settings</button>
+    </div>
+  </header>
+
+  <div id="recover" class="recover" hidden>
+    <p id="recover-text"></p>
+    <button id="btn-recover" type="button">Recover</button>
+    <button id="btn-discard" type="button" class="secondary">Discard</button>
+  </div>
+
+  <p id="banner" class="banner" hidden></p>
+
+  <section class="controls">
+    <button id="btn-start" type="button" class="primary">Start</button>
+    <button id="btn-pause" type="button" disabled>Pause</button>
+    <button id="btn-stop" type="button" disabled>Stop</button>
+    <button id="btn-download" type="button">Download</button>
+    <button id="btn-auto" type="button" class="active">Auto speakers</button>
+    <p class="hint">Number keys pick a speaker. Press A or 0 to return to Auto.</p>
+  </section>
+
+  <section class="speaker-bar">
+    <div id="speakers" class="speakers"></div>
+    <button id="btn-add-speaker" type="button" class="secondary">Add speaker</button>
+  </section>
+
+  <section class="live">
+    <div class="transcript-wrap">
+      <div id="transcript"></div>
+      <p id="interim" class="interim" hidden></p>
+    </div>
+  </section>
+
+  <aside id="settings" class="settings" hidden>
+    <div class="settings-card">
+      <div class="settings-head">
+        <h2>Settings</h2>
+        <button id="btn-close-settings" type="button" class="secondary">Close</button>
+      </div>
+      <form id="settings-form">
+        <label>
+          xAI API key
+          <input id="api-key" type="password" autocomplete="off" spellcheck="false" placeholder="Stored only in this browser">
+        </label>
+        <p class="help">Create a key at <a href="https://console.x.ai" target="_blank" rel="noreferrer">console.x.ai</a> with Voice / speech-to-text access. The key never goes into this website’s files.</p>
+        <button id="btn-clear-key" type="button" class="secondary">Remove key from this browser</button>
+
+        <label>
+          Language
+          <select id="language">
+            <option value="en">English</option>
+            <option value="es">Spanish</option>
+            <option value="fr">French</option>
+            <option value="de">German</option>
+            <option value="pt">Portuguese</option>
+            <option value="it">Italian</option>
+            <option value="nl">Dutch</option>
+            <option value="ja">Japanese</option>
+            <option value="zh">Chinese (Mandarin)</option>
+            <option value="hi">Hindi</option>
+          </select>
+        </label>
+
+        <label class="check">
+          <input id="demo-mode" type="checkbox">
+          Demo mode (sample transcript, no microphone or API key)
+        </label>
+
+        <h3>Google Drive</h3>
+        <p class="help">This uses Google’s <code>drive.file</code> permission, so the page can only open files it creates. Transcripts are saved into a folder named below.</p>
+        <ol class="steps">
+          <li>Open <a href="https://console.cloud.google.com/apis/library/drive.googleapis.com" target="_blank" rel="noreferrer">Google Cloud</a> and create a project, or pick one.</li>
+          <li>Enable the <strong>Google Drive API</strong> for that project.</li>
+          <li>Open <a href="https://console.cloud.google.com/apis/credentials/consent" target="_blank" rel="noreferrer">OAuth consent screen</a>. Choose External, add your Gmail as a test user, and save.</li>
+          <li>Open <a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noreferrer">Credentials</a> → Create credentials → OAuth client ID → Web application.</li>
+          <li>Under Authorized JavaScript origins, add <code id="origin-hint"></code> and, if you use GitHub Pages, <code>https://methgamage.github.io</code>.</li>
+          <li>Copy the client ID (it ends in <code>.apps.googleusercontent.com</code>) into the box below. There is no client secret to paste.</li>
+          <li>Save, then press Connect Google Drive and allow access.</li>
+        </ol>
+        <label>
+          Google client ID
+          <input id="google-client-id" type="text" autocomplete="off" spellcheck="false" placeholder="123.apps.googleusercontent.com">
+        </label>
+        <label>
+          Drive folder name
+          <input id="drive-folder" type="text" value="Meeting transcripts">
+        </label>
+        <div class="settings-actions">
+          <button type="submit" class="primary">Save settings</button>
+          <button id="btn-connect-drive" type="button">Connect Google Drive</button>
+        </div>
+      </form>
+    </div>
+  </aside>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>
