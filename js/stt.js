@@ -203,17 +203,22 @@ export class LiveSttSession {
     this.ready = true;
     this.onEvent?.({ type: "transcript.created" }, { reconnected });
     this.onStatus?.(reconnected ? "reconnected" : "listening");
-    const script = mockScript(this.mockStep, reconnected);
+    let script = mockScript(this.mockStep, reconnected);
     let i = 0;
-    this.mockTimer = setInterval(() => {
+    const tick = () => {
+      if (this.closedByUser || !this.mock) return;
       if (i >= script.length) {
         i = 0;
         this.mockStep += 1;
+        script = mockScript(this.mockStep, reconnected);
       }
       const event = script[i];
       i += 1;
       this.onEvent?.(event, { reconnected });
-    }, 700);
+      const delay = event?.demoDelayMs || 450;
+      this.mockTimer = setTimeout(tick, delay);
+    };
+    this.mockTimer = setTimeout(tick, 250);
   }
 
   emitMockFinal() {
@@ -230,48 +235,53 @@ export class LiveSttSession {
 
   stopMock() {
     if (this.mockTimer) {
-      clearInterval(this.mockTimer);
+      clearTimeout(this.mockTimer);
       this.mockTimer = null;
     }
   }
 }
 
-function mockScript(step, reconnected) {
-  const speakerA = reconnected ? 1 : 0;
-  const speakerB = reconnected ? 0 : 1;
+export function mockScript(step, reconnected) {
+  const order = reconnected ? [1, 2, 3, 4, 5, 0] : [0, 1, 2, 3, 4, 5];
   const lines = [
-    { speaker: speakerA, text: "Thanks for joining. Let's start with the budget." },
-    { speaker: speakerB, text: "The draft is ready and I can share the numbers." },
-    { speaker: speakerA, text: "Good. Please walk us through the main changes." },
+    "Thanks for joining. Let's start with the budget.",
+    "The draft is ready and I can share the numbers.",
+    "Please walk us through the main changes.",
+    "Hiring is on track for the next quarter.",
+    "I can send the customer notes after this call.",
+    "Let's confirm the owners before we close.",
   ];
   const events = [];
-  let t = step * 12;
-  for (const line of lines) {
-    const words = line.text.split(" ").map((text, idx) => ({
-      text,
-      start: t + idx * 0.25,
-      end: t + idx * 0.25 + 0.2,
-      speaker: line.speaker,
+  let t = step * 36;
+  order.forEach((speaker, idx) => {
+    const text = lines[idx];
+    const words = text.split(" ").map((word, wordIdx) => ({
+      text: word,
+      start: t + wordIdx * 0.25,
+      end: t + wordIdx * 0.25 + 0.2,
+      speaker,
     }));
     events.push({
       type: "transcript.partial",
-      text: line.text.split(" ").slice(0, 3).join(" "),
+      text: text.split(" ").slice(0, 3).join(" "),
       words: words.slice(0, 3),
       is_final: false,
       speech_final: false,
       start: t,
       duration: 0.8,
+      demoDelayMs: 500,
     });
     events.push({
       type: "transcript.partial",
-      text: line.text,
+      text,
       words,
       is_final: true,
       speech_final: true,
       start: t,
       duration: words.length * 0.25,
+      demoDelayMs: 1800,
     });
-    t += 4;
-  }
+    t += 5;
+  });
   return events;
 }
