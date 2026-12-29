@@ -5,6 +5,7 @@ import {
   createMeeting,
   defaultMeetingTitle,
   editLine,
+  ensureSpeakerSlots,
   formatTimestamp,
   formatTranscript,
   interimFromEvent,
@@ -12,7 +13,10 @@ import {
   removeSpeaker,
   renameSpeaker,
   setAttribution,
+  speakerById,
+  speakerColor,
   speakerName,
+  speakingSpeakerId,
   transcriptFilename,
 } from "./meeting.js";
 import {
@@ -60,6 +64,10 @@ const state = {
   driveTimer: null,
   clockTimer: null,
   driveStatus: "",
+  speakingId: null,
+  lastSpeechAt: 0,
+  editingSpeakerId: null,
+  speakTimer: null,
 };
 
 init();
@@ -138,7 +146,7 @@ function maybeRecover() {
 function recoverMeeting() {
   const saved = loadCurrentMeeting();
   if (!saved?.meeting) return;
-  state.meeting = saved.meeting;
+  state.meeting = ensureSpeakerSlots(saved.meeting);
   state.meeting.status = "paused";
   els.recover.hidden = true;
   setBanner("Recovered the locally saved meeting. Press Start to continue listening.");
@@ -237,6 +245,8 @@ async function stopMeeting() {
   state.meeting.status = "stopped";
   state.meeting.endedAt = Date.now();
   state.interim = null;
+  state.speakingId = null;
+  state.lastSpeechAt = 0;
   await state.session?.stop();
   await cleanupCapture();
   stopTimers();
@@ -274,26 +284,39 @@ function onSttStatus(status, detail) {
 function onSttEvent(event, { reconnected } = {}) {
   if (state.meeting.status !== "recording" && event.type !== "transcript.done") return;
   if (event.type === "transcript.partial") {
+    const reconnectedNow = Boolean(reconnected || state.meeting.reconnectNote);
     if (event.is_final) {
-      appendFinalEvent(state.meeting, event, {
+      const added = appendFinalEvent(state.meeting, event, {
         socketOffsetMs: state.socketOffsetMs,
-        reconnected: Boolean(reconnected || state.meeting.reconnectNote),
+        reconnected: reconnectedNow,
       });
       state.interim = null;
+      markSpeaking(added.at(-1)?.speakerId || state.meeting.lastSpeakerId);
       persistLocal();
     } else {
-      state.interim = interimFromEvent(state.meeting, event, {
-        reconnected: Boolean(reconnected || state.meeting.reconnectNote),
-      });
+      state.interim = interimFromEvent(state.meeting, event, { reconnected: reconnectedNow });
+      if (state.interim?.speakerId) markSpeaking(state.interim.speakerId);
     }
     renderTranscript();
     renderSpeakers();
   }
 }
 
+function markSpeaking(speakerId) {
+  if (!speakerId) return;
+  state.speakingId = speakerId;
+  state.lastSpeechAt = Date.now();
+}
+
+function currentSpeakingId() {
+  return speakingSpeakerId({
+    speakerId: state.speakingId,
+    lastSpeechAt: state.lastSpeechAt,
+  });
+}
+
 function onKey(event) {
-  const tag = event.target?.tagName;
-  if (tag === "INPUT" || tag === "TEXTAREA" || event.target?.isContentEditable) return;
+  if (isTypingTarget(event.target) || state.editingSpeakerId) return;
   if (event.key === "a" || event.key === "A" || event.key === "0") {
     setAttribution(state.meeting, "auto");
     render();
@@ -307,6 +330,11 @@ function onKey(event) {
       render();
     }
   }
+}
+
+function isTypingTarget(target) {
+  const tag = target?.tagName;
+  return tag === "INPUT" || tag === "TEXTAREA" || Boolean(target?.isContentEditable);
 }
 
 function render() {
@@ -330,85 +358,163 @@ function renderControls() {
   if (status === "recording" && state.settings.demoMode) els.status.textContent = "Listening (demo)";
 }
 
+function applySpeakerChrome(node, speaker) {
+  const color = speakerColor(speaker.index);
+  node.style.setProperty("--spk-bg", color.bg);
+  node.style.setProperty("--spk-ink", color.ink);
+  node.style.setProperty("--spk-glow", color.glow);
+}
+
 function renderSpeakers() {
+  if (state.editingSpeakerId) {
+    updateSpeakerHighlights();
+    return;
+  }
   els.speakers.replaceChildren();
+  const speakingId = currentSpeakingId();
   for (const speaker of state.meeting.speakers) {
     const wrap = document.createElement("div");
     wrap.className = "speaker-card";
+    wrap.dataset.speakerId = speaker.id;
+    applySpeakerChrome(wrap, speaker);
     if (state.meeting.attribution === speaker.id) wrap.classList.add("manual");
-    if (state.meeting.lastSpeakerId === speaker.id && state.meeting.attribution === "auto") wrap.classList.add("active");
+    if (speakingId === speaker.id) wrap.classList.add("speaking");
 
     const button = document.createElement("button");
     button.type = "button";
     button.className = "speaker-btn";
     button.dataset.speakerId = speaker.id;
+    button.setAttribute("aria-pressed", state.meeting.attribution === speaker.id ? "true" : "false");
     const index = document.createElement("span");
     index.className = "speaker-index";
     index.textContent = String(speaker.index);
-    button.appendChild(index);
     const name = document.createElement("span");
     name.className = "speaker-name";
     name.textContent = speaker.name;
-    button.appendChild(name);
-    button.addEventListener("click", () => {
+    name.title = "Click or double-click to rename";
+    button.append(index, name);
+    button.addEventListener("click", (event) => {
+      if (event.target === name) {
+        beginRename(speaker.id);
+        return;
+      }
       setAttribution(state.meeting, speaker.id);
       render();
     });
-
-    const rename = document.createElement("input");
-    rename.className = "speaker-rename";
-    rename.value = speaker.name;
-    rename.setAttribute("aria-label", `Rename ${speaker.name}`);
-    rename.addEventListener("change", () => {
-      renameSpeaker(state.meeting, speaker.id, rename.value);
-      persistLocal();
-      render();
+    button.addEventListener("dblclick", (event) => {
+      event.preventDefault();
+      beginRename(speaker.id);
     });
-    rename.addEventListener("keydown", (event) => {
-      if (event.key === "Enter") rename.blur();
+    name.addEventListener("dblclick", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      beginRename(speaker.id);
     });
 
-    const remove = document.createElement("button");
-    remove.type = "button";
-    remove.className = "tiny";
-    remove.textContent = "Remove";
-    remove.addEventListener("click", () => {
-      const result = removeSpeaker(state.meeting, speaker.id);
-      if (!result.ok) setBanner(result.reason);
-      persistLocal();
-      render();
-    });
-
-    wrap.append(button, rename, remove);
+    wrap.append(button);
+    if (speaker.index > 6) {
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "tiny";
+      remove.textContent = "Remove";
+      remove.addEventListener("click", () => {
+        const result = removeSpeaker(state.meeting, speaker.id);
+        if (!result.ok) setBanner(result.reason);
+        persistLocal();
+        render();
+      });
+      wrap.append(remove);
+    }
     els.speakers.appendChild(wrap);
   }
 }
 
+function updateSpeakerHighlights() {
+  const speakingId = currentSpeakingId();
+  for (const card of els.speakers.querySelectorAll(".speaker-card")) {
+    card.classList.toggle("speaking", card.dataset.speakerId === speakingId);
+    card.classList.toggle("manual", state.meeting.attribution === card.dataset.speakerId);
+  }
+}
+
+function beginRename(speakerId) {
+  const speaker = speakerById(state.meeting, speakerId);
+  const card = els.speakers.querySelector(`.speaker-card[data-speaker-id="${speakerId}"]`);
+  if (!speaker || !card) return;
+  state.editingSpeakerId = speakerId;
+  const name = card.querySelector(".speaker-name");
+  const input = document.createElement("input");
+  input.className = "speaker-rename";
+  input.value = speaker.name;
+  input.setAttribute("aria-label", `Rename ${speaker.name}`);
+  name.replaceWith(input);
+  input.focus();
+  input.select();
+  const finish = (save) => {
+    if (state.editingSpeakerId !== speakerId) return;
+    if (save) renameSpeaker(state.meeting, speakerId, input.value);
+    state.editingSpeakerId = null;
+    persistLocal();
+    render();
+  };
+  input.addEventListener("keydown", (event) => {
+    event.stopPropagation();
+    if (event.key === "Enter") {
+      event.preventDefault();
+      finish(true);
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      finish(false);
+    }
+  });
+  input.addEventListener("blur", () => finish(true));
+}
+
 function renderTranscript() {
   els.transcript.replaceChildren();
+  const speakingId = currentSpeakingId();
+  const latestId = state.meeting.lines.at(-1)?.id;
   for (const line of state.meeting.lines) {
-    els.transcript.appendChild(lineElement(line));
+    els.transcript.appendChild(lineElement(line, {
+      latest: line.id === latestId,
+      speaking: speakingId === line.speakerId && line.id === latestId,
+    }));
   }
   if (state.interim?.text) {
+    const speaker = speakerById(state.meeting, state.interim.speakerId);
     els.interim.hidden = false;
-    els.interim.textContent = `${speakerName(state.meeting, state.interim.speakerId)}: ${state.interim.text}`;
+    els.interim.classList.toggle("speaking", speakingId === state.interim.speakerId);
+    if (speaker) applySpeakerChrome(els.interim, speaker);
+    els.interim.replaceChildren();
+    const who = document.createElement("span");
+    who.className = "interim-name";
+    who.textContent = speakerName(state.meeting, state.interim.speakerId);
+    els.interim.append(who, document.createTextNode(`: ${state.interim.text}`));
   } else {
     els.interim.hidden = true;
-    els.interim.textContent = "";
+    els.interim.classList.remove("speaking");
+    els.interim.replaceChildren();
   }
   els.transcript.parentElement.scrollTop = els.transcript.parentElement.scrollHeight;
 }
 
-function lineElement(line) {
+function lineElement(line, { latest = false, speaking = false } = {}) {
   const row = document.createElement("article");
   row.className = "line";
+  if (latest) row.classList.add("latest");
+  if (speaking) row.classList.add("speaking");
   row.dataset.lineId = line.id;
+  const speaker = speakerById(state.meeting, line.speakerId);
+  if (speaker) applySpeakerChrome(row, speaker);
 
   const meta = document.createElement("div");
   meta.className = "line-meta";
   const time = document.createElement("span");
   time.className = "stamp";
   time.textContent = formatTimestamp(line.startMs || 0);
+  const label = document.createElement("span");
+  label.className = "line-name";
+  label.textContent = speakerName(state.meeting, line.speakerId);
   const who = document.createElement("select");
   who.className = "line-speaker";
   for (const speaker of state.meeting.speakers) {
@@ -423,7 +529,7 @@ function lineElement(line) {
     persistLocal();
     render();
   });
-  meta.append(time, who);
+  meta.append(time, label, who);
 
   const text = document.createElement("div");
   text.className = "line-text";
@@ -456,12 +562,23 @@ function startTimers() {
   state.localTimer = setInterval(() => persistLocal(), 2000);
   state.driveTimer = setInterval(() => autosaveDrive(), 20000);
   state.clockTimer = setInterval(() => renderClock(), 500);
+  state.speakTimer = setInterval(() => {
+    const speaking = currentSpeakingId();
+    if (!speaking && state.speakingId) {
+      state.speakingId = null;
+      updateSpeakerHighlights();
+      renderTranscript();
+    } else {
+      updateSpeakerHighlights();
+    }
+  }, 200);
 }
 
 function stopTimers() {
   clearInterval(state.localTimer);
   clearInterval(state.driveTimer);
   clearInterval(state.clockTimer);
+  clearInterval(state.speakTimer);
 }
 
 function persistLocal() {

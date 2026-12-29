@@ -1,6 +1,19 @@
 /** Pure meeting-transcript helpers. Safe to import from Node tests. */
 
 export const STORAGE_PREFIX = "meeting-scribe:";
+export const DEFAULT_SPEAKER_COUNT = 6;
+export const SPEAKING_SILENCE_MS = 1500;
+
+export const SPEAKER_COLORS = [
+  { bg: "#d8efe4", ink: "#0d4f38", glow: "#1f8a5b" },
+  { bg: "#d9e6f7", ink: "#163e72", glow: "#2b6cb0" },
+  { bg: "#f8e0d2", ink: "#8a3410", glow: "#c05621" },
+  { bg: "#eadcf8", ink: "#5b21b6", glow: "#7c3aed" },
+  { bg: "#d5f0ee", ink: "#0f5f59", glow: "#0f766e" },
+  { bg: "#f8d9e6", ink: "#9d174d", glow: "#be185d" },
+  { bg: "#f3ebc8", ink: "#6b4f10", glow: "#a16207" },
+  { bg: "#e4e7ec", ink: "#1f2937", glow: "#4b5563" },
+];
 
 export function uid(prefix = "id") {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
@@ -8,6 +21,10 @@ export function uid(prefix = "id") {
 
 export function defaultSpeakerName(index) {
   return `Person ${index}`;
+}
+
+export function speakerColor(index) {
+  return SPEAKER_COLORS[(Math.max(1, index) - 1) % SPEAKER_COLORS.length];
 }
 
 export function createSpeaker(index, extras = {}) {
@@ -18,11 +35,23 @@ export function createSpeaker(index, extras = {}) {
   };
 }
 
+export function defaultSpeakers(count = DEFAULT_SPEAKER_COUNT) {
+  return Array.from({ length: count }, (_, i) => createSpeaker(i + 1));
+}
+
+export function ensureSpeakerSlots(meeting, count = DEFAULT_SPEAKER_COUNT) {
+  if (!Array.isArray(meeting.speakers)) meeting.speakers = [];
+  const used = new Set(meeting.speakers.map((s) => s.index));
+  for (let index = 1; index <= count; index += 1) {
+    if (!used.has(index)) meeting.speakers.push(createSpeaker(index));
+  }
+  meeting.speakers.sort((a, b) => a.index - b.index);
+  return meeting;
+}
+
 export function createMeeting(partial = {}) {
-  const speakers = partial.speakers?.length
-    ? partial.speakers
-    : [createSpeaker(1), createSpeaker(2)];
-  return {
+  const speakers = partial.speakers?.length ? partial.speakers : defaultSpeakers();
+  const meeting = {
     id: partial.id || uid("mtg"),
     title: partial.title || defaultMeetingTitle(),
     startedAt: partial.startedAt || null,
@@ -39,6 +68,7 @@ export function createMeeting(partial = {}) {
     lastSpeakerId: partial.lastSpeakerId || speakers[0]?.id || null,
     reconnectNote: partial.reconnectNote || "",
   };
+  return ensureSpeakerSlots(meeting);
 }
 
 export function defaultMeetingTitle(date = new Date()) {
@@ -77,7 +107,9 @@ export function renameSpeaker(meeting, speakerId, name) {
 }
 
 export function removeSpeaker(meeting, speakerId) {
-  if (meeting.speakers.length <= 1) return { ok: false, reason: "Keep at least one speaker." };
+  if (meeting.speakers.length <= DEFAULT_SPEAKER_COUNT) {
+    return { ok: false, reason: "Keep the six speaker slots." };
+  }
   const idx = meeting.speakers.findIndex((s) => s.id === speakerId);
   if (idx < 0) return { ok: false, reason: "Speaker not found." };
   const fallback = meeting.speakers.find((s) => s.id !== speakerId);
@@ -280,13 +312,28 @@ export function appendFinalEvent(meeting, event, { socketOffsetMs = 0, reconnect
   return added;
 }
 
+export function speakerIdFromEvent(event) {
+  const words = wordsFromEvent(event);
+  for (let i = words.length - 1; i >= 0; i -= 1) {
+    const speaker = words[i]?.speaker;
+    if (speaker !== undefined && speaker !== null && speaker !== "") return speaker;
+  }
+  if (event?.speaker !== undefined && event?.speaker !== null && event?.speaker !== "") return event.speaker;
+  return null;
+}
+
 export function interimFromEvent(meeting, event, { reconnected = false } = {}) {
   const text = String(event?.text || "").trim();
   if (!text) return null;
-  const words = wordsFromEvent(event);
-  const diarizeId = words.find((w) => w.speaker !== undefined && w.speaker !== null)?.speaker;
+  const diarizeId = speakerIdFromEvent(event);
   const speakerId = resolveSpeakerId(meeting, diarizeId, { reconnected });
-  return { text, speakerId };
+  return { text, speakerId, diarizeId };
+}
+
+export function speakingSpeakerId({ speakerId, lastSpeechAt, now = Date.now(), silenceMs = SPEAKING_SILENCE_MS } = {}) {
+  if (!speakerId || !lastSpeechAt) return null;
+  if (now - lastSpeechAt > silenceMs) return null;
+  return speakerId;
 }
 
 export function cloneMeeting(meeting) {

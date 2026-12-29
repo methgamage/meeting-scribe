@@ -11,11 +11,11 @@ The site is static and is meant to be hosted on GitHub Pages.
 3. Optionally connect Google Drive (setup steps are on the Settings screen).
 4. Press **Start**, allow the microphone, and leave the tab open.
 
-**Auto speakers** uses xAI diarization and shows people as Person 1, Person 2, and so on. Click a name field to rename someone; every line updates. Click a speaker button, or press its number key, to assign speech manually until you press **Auto speakers** (or A / 0). Any line can be reassigned or edited.
+**Auto speakers** uses xAI diarization. Six chips, Person 1 through Person 6, are ready from the start, and the list grows if the service returns more speaker ids. Click or double-click a chip name to rename that person; Enter saves, and every past and future line updates while recording continues. The chip of whoever is talking now glows in that speaker’s colour. Click a speaker chip, or press keys 1–6, to assign speech manually until you press **Auto speakers** (or A / 0). Any line can be reassigned or edited.
 
 A closed lid or crash keeps the latest local copy. Reload the page and choose **Recover**. **Download** saves a text file.
 
-Demo mode on the Settings screen plays a sample conversation with no microphone and no API key. Add `?demo=1` to the URL for the same mode.
+Demo mode on the Settings screen plays a sample conversation with six speakers taking turns, with no microphone and no API key. Add `?demo=1` to the URL for the same mode.
 
 ## What stays private
 
